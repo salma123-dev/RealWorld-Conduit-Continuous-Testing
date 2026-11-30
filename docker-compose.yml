@@ -1,0 +1,43 @@
+services:
+  api:
+    build: ./app/backend
+    image: realworld-api:local # nom fixe : utilisé par le scan Trivy (local et CI)
+    ports:
+      - "3000:3000"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-local-uniquement}
+
+  web:
+    build: ./app/frontend
+    image: realworld-web:local
+    ports:
+      - "4200:80"
+    depends_on:
+      - api
+
+  # ---------- Outils lancés à la demande (profil "tools"), pas au "docker compose up" ----------
+
+  # Test de charge : npm run test:perf
+  k6:
+    image: grafana/k6
+    profiles: ["tools"]
+    volumes:
+      - ./perf:/scripts:ro
+      - ./reports:/reports
+    environment:
+      BASE_URL: http://api:3000/api
+    command: run /scripts/load-test.js
+    depends_on:
+      - api
+
+  # Scan de vulnérabilités des images : npm run test:security
+  trivy:
+    image: aquasec/trivy:latest
+    profiles: ["tools"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # accès aux images locales
+      - trivy-cache:/root/.cache                  # base de vulnérabilités en cache
+      - ./reports:/reports
+
+volumes:
+  trivy-cache:

@@ -1,0 +1,25 @@
+{
+  "name": "continuous_-testing",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test:api": "newman run api-tests/realworld.postman_collection.json -e api-tests/local.postman_environment.json -r cli,htmlextra,junit --reporter-htmlextra-export reports/api-report-local.html --reporter-junit-export reports/newman-junit.xml",
+    "test:api:public": "newman run api-tests/realworld.postman_collection.json -e api-tests/public.postman_environment.json -r cli,htmlextra --reporter-htmlextra-export reports/api-report-public.html",
+    "test:e2e": "playwright test",
+    "test:e2e:report": "playwright show-report reports/playwright",
+    "test:perf": "docker compose run --rm k6",
+    "security:report": "docker compose run --rm trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format table -o /reports/trivy-api.txt realworld-api:local && docker compose run --rm trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --format table -o /reports/trivy-web.txt realworld-web:local",
+    "security:gate": "docker compose run --rm trivy image --quiet --scanners vuln --severity CRITICAL --exit-code 1 realworld-api:local && docker compose run --rm trivy image --quiet --scanners vuln --severity CRITICAL --exit-code 1 realworld-web:local",
+    "test:security": "npm run security:report && npm run security:gate"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "newman": "^6.2.3",
+    "newman-reporter-htmlextra": "^1.23.1"
+  }
+}

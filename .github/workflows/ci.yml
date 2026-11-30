@@ -1,0 +1,205 @@
+# =====================================================================
+#  Continuous Testing & DevSecOps - RealWorld Conduit
+#
+#  4 jobs, 5 Quality Gates. Un job en échec bloque tous les suivants :
+#
+#   1. api-tests ──┬── 2. e2e-tests ──────┐
+#                  └── 3. security-scan ──┴── 4. performance
+#
+#   Gate 1 : Newman      -> 0 assertion en échec          (api-tests)
+#   Gate 2 : Playwright  -> les 4 parcours critiques OK   (e2e-tests)
+#   Gate 3 : Trivy       -> 0 vulnérabilité CRITICAL      (security-scan)
+#   Gate 4 : k6          -> p95 < 500 ms                   (performance)
+#   Gate 5 : k6          -> taux d'erreur < 1 %            (performance)
+#
+#  Les images Docker sont construites UNE fois (job 1) puis partagées :
+#  on teste, scanne et mesure exactement le même artefact.
+# =====================================================================
+name: CI - Quality Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # lancement manuel depuis l'onglet Actions
+
+# Une nouvelle exécution sur la même branche annule la précédente
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Secret du dépôt (Settings > Secrets > Actions). S'il est absent,
+  # docker-compose.yml utilise sa valeur de développement par défaut.
+  JWT_SECRET: ${{ secrets.JWT_SECRET }}
+  NODE_VERSION: 20
+
+jobs:
+  # ------------------------------------------------------------------
+  # JOB 1 : build des images + tests API (Gate 1)
+  # ------------------------------------------------------------------
+  api-tests:
+    name: "1. Build & tests API (Newman)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build des images Docker
+        run: docker compose build
+
+      - name: Sauvegarde des images pour les jobs suivants
+        run: docker save realworld-api:local realworld-web:local | gzip > images.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-images
+          path: images.tar.gz
+          retention-days: 1
+
+      - name: Démarrage de l'application
+        run: |
+          docker compose up -d
+          timeout 90 bash -c 'until curl -sf http://localhost:3000/api/tags > /dev/null; do sleep 2; done'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: "GATE 1 - Newman : 0 échec"
+        run: npm run test:api
+
+      - name: Logs de l'API (en cas d'échec)
+        if: failure()
+        run: docker compose logs api
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-newman
+          path: |
+            reports/api-report-local.html
+            reports/newman-junit.xml
+
+  # ------------------------------------------------------------------
+  # JOB 2 : parcours E2E dans un vrai navigateur (Gate 2)
+  # ------------------------------------------------------------------
+  e2e-tests:
+    name: "2. Tests E2E (Playwright)"
+    needs: api-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Chargement des images et démarrage
+        run: |
+          gunzip -c images.tar.gz | docker load
+          docker compose up -d --no-build
+          timeout 90 bash -c 'until curl -sf http://localhost:4200/api/tags > /dev/null; do sleep 2; done'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Installation de Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: "GATE 2 - Playwright : 4 parcours critiques"
+        run: npm run test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-playwright
+          path: |
+            reports/playwright
+            reports/playwright-junit.xml
+            test-results # traces, captures et vidéos des tests en échec
+
+  # ------------------------------------------------------------------
+  # JOB 3 : scan de vulnérabilités des images (Gate 3)
+  # (tourne en parallèle du job 2)
+  # ------------------------------------------------------------------
+  security-scan:
+    name: "3. Scan de sécurité (Trivy)"
+    needs: api-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Chargement des images
+        run: gunzip -c images.tar.gz | docker load
+
+      - run: mkdir -p reports
+
+      - name: Rapports HIGH + CRITICAL (informatif)
+        run: npm run security:report
+
+      - name: "GATE 3 - Trivy : 0 vulnérabilité CRITICAL"
+        run: npm run security:gate
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-trivy
+          path: reports/trivy-*.txt
+
+  # ------------------------------------------------------------------
+  # JOB 4 : test de charge (Gates 4 et 5)
+  # ------------------------------------------------------------------
+  performance:
+    name: "4. Performance (k6)"
+    needs: [e2e-tests, security-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Chargement des images et démarrage de l'API
+        run: |
+          gunzip -c images.tar.gz | docker load
+          docker compose up -d --no-build api
+          timeout 90 bash -c 'until curl -sf http://localhost:3000/api/tags > /dev/null; do sleep 2; done'
+
+      # k6 tourne avec un utilisateur non-root : il doit pouvoir écrire ses rapports
+      - run: mkdir -p reports && chmod 777 reports
+
+      - name: "GATES 4 & 5 - k6 : p95 < 500 ms et erreurs < 1 %"
+        run: npm run test:perf
+
+      - name: Résumé k6 dans la page du run
+        if: always()
+        run: |
+          if [ -f reports/k6-summary.txt ]; then
+            { echo '### Résultats k6'; echo '```'; cat reports/k6-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-k6
+          path: reports/k6-summary.*

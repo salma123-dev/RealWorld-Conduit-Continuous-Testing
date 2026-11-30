@@ -1,0 +1,2362 @@
+{
+  "info": {
+    "_postman_id": "d22cfbf8-063b-4191-aef5-0ea4b328651e",
+    "name": "Real World",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "48253787"
+  },
+  "item": [
+    {
+      "name": "0. Préparation",
+      "item": [
+        {
+          "name": "Warm-up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Réveille le serveur (cold start) : pas de test de temps ici.",
+                  "pm.test(\"Serveur joignable\", () => pm.expect(pm.response.code).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tags",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tags"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register Followee",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Si l'environnement fournit un utilisateur existant (API publique isolée), on l'utilise.",
+                  "// Sinon (API locale), on crée l'utilisateur à suivre.",
+                  "const seeded = pm.environment.get(\"seedFollowee\");",
+                  "if (seeded) {",
+                  "  pm.collectionVariables.set(\"usernameASuivre\", seeded);",
+                  "  pm.execution.skipRequest();",
+                  "} else {",
+                  "  const id = Date.now();",
+                  "  pm.collectionVariables.set(\"usernameASuivre\", \"followee\" + id);",
+                  "  pm.collectionVariables.set(\"emailASuivre\", \"followee\" + id + \"@test.com\");",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Pas de tokenc ici : on reste connecté avec l'utilisateur principal (Register)",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set(\"tokenFollowee\", pm.response.json().user.token);",
+                  "}",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Followee créé\", () => {",
+                  "  pm.expect(pm.response.json().user.username).to.eql(pm.collectionVariables.get(\"usernameASuivre\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"username\": \"{{usernameASuivre}}\",\n    \"email\": \"{{emailASuivre}}\",\n    \"password\": \"Passw0rd!followee\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Article - autre auteur",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Article appartenant au followee : sert aux tests 403 (modifier/supprimer l'article d'un autre).",
+                  "const seeded = pm.environment.get(\"seedArticleAutreAuteur\");",
+                  "if (seeded) {",
+                  "  pm.collectionVariables.set(\"slugAutreAuteur\", seeded);",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set(\"slugAutreAuteur\", pm.response.json().article.slug);",
+                  "}",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Auteur = followee\", () => pm.expect(pm.response.json().article.author.username).to.eql(pm.collectionVariables.get(\"usernameASuivre\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenFollowee}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": {\n    \"title\": \"Article du followee {{$timestamp}}\",\n    \"description\": \"Article d'un autre auteur\",\n    \"body\": \"Ne doit pas être modifiable par un autre utilisateur\",\n    \"tagList\": []\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Parcours nominal",
+      "item": [
+        {
+          "name": "Register",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const id = Date.now();",
+                  "pm.collectionVariables.set(\"user\", \"eya\" + id);",
+                  "pm.collectionVariables.set(\"email\", \"eya\" + id + \"@test.com\");",
+                  "pm.collectionVariables.set(\"password\", \"Passw0rd!\" + id);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set(\"tokenc\", pm.response.json().user.token);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const u = pm.response.json().user;",
+                  "pm.test(\"Username correct\", () => pm.expect(u.username).to.eql(pm.collectionVariables.get(\"user\")));",
+                  "pm.test(\"Email correct\", () => pm.expect(u.email).to.eql(pm.collectionVariables.get(\"email\")));",
+                  "pm.test(\"Token présent\", () => pm.expect(u.token).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"username\": \"{{user}}\",\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set(\"tokenc\", pm.response.json().user.token);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const u = pm.response.json().user;",
+                  "pm.test(\"Bon email\", () => pm.expect(u.email).to.eql(pm.collectionVariables.get(\"email\")));",
+                  "pm.test(\"Token présent\", () => pm.expect(u.token).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"user\": {\r\n    \"email\": \"{{email}}\",\r\n    \"password\": \"{{password}}\"\r\n  }\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Bon utilisateur\", () => {",
+                  "  pm.expect(pm.response.json().user.email).to.eql(pm.collectionVariables.get(\"email\"));",
+                  "});",
+                  "pm.test(\"Bon username\", () => pm.expect(pm.response.json().user.username).to.eql(pm.collectionVariables.get(\"user\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const sent = JSON.parse(pm.request.body.raw).user;",
+                  "const u = pm.response.json().user;",
+                  "pm.test(\"Bio mise à jour\", () => pm.expect(u.bio).to.eql(sent.bio));",
+                  "pm.test(\"Email inchangé\", () => pm.expect(u.email).to.eql(pm.collectionVariables.get(\"email\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"user\":{\r\n    \"email\": \"{{email}}\",\r\n    \"bio\": \"little worrior❤️🎀\",\r\n    \"image\": null\r\n    \r\n  }\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Bon username\", () =>",
+                  "  pm.expect(pm.response.json().profile.username).to.eql(pm.collectionVariables.get(\"user\")));",
+                  "pm.test(\"Champ following présent\", () => pm.expect(pm.response.json().profile).to.have.property(\"following\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/{{user}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "{{user}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Follow user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const p = pm.response.json().profile;",
+                  "pm.test(\"Bon profil\", () => pm.expect(p.username).to.eql(pm.collectionVariables.get(\"usernameASuivre\")));",
+                  "pm.test(\"following = true\", () => pm.expect(p.following).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/{{usernameASuivre}}/follow",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "{{usernameASuivre}}",
+                "follow"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unfollow user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const p = pm.response.json().profile;",
+                  "pm.test(\"Bon profil\", () => pm.expect(p.username).to.eql(pm.collectionVariables.get(\"usernameASuivre\")));",
+                  "pm.test(\"following = false\", () => pm.expect(p.following).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/{{usernameASuivre}}/follow",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "{{usernameASuivre}}",
+                "follow"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Articles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Liste d'articles\", () => {",
+                  "  pm.expect(j.articles).to.be.an(\"array\");",
+                  "  pm.expect(j.articlesCount).to.be.a(\"number\");",
+                  "});",
+                  "pm.test(\"Chaque article a un slug et un auteur\", () => {",
+                  "  j.articles.forEach(a => {",
+                  "    pm.expect(a.slug).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(a.author).to.have.property(\"username\");",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Feed Articles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Feed valide\", () => {",
+                  "  pm.expect(j.articles).to.be.an(\"array\");",
+                  "  pm.expect(j.articlesCount).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/feed",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "feed"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Article",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Titre unique à chaque exécution pour éviter les conflits de slug",
+                  "pm.collectionVariables.set(\"articleTitle\", \"How to train your dragon \" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set(\"slug\", pm.response.json().article.slug);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const sent = JSON.parse(pm.request.body.raw).article;",
+                  "const a = pm.response.json().article;",
+                  "pm.test(\"Titre correct\", () => pm.expect(a.title).to.eql(pm.collectionVariables.get(\"articleTitle\")));",
+                  "pm.test(\"Description et body corrects\", () => {",
+                  "  pm.expect(a.description).to.eql(sent.description);",
+                  "  pm.expect(a.body).to.eql(sent.body);",
+                  "});",
+                  "pm.test(\"Tags corrects\", () => pm.expect(a.tagList).to.have.members(sent.tagList));",
+                  "pm.test(\"Auteur = utilisateur connecté\", () => pm.expect(a.author.username).to.eql(pm.collectionVariables.get(\"user\")));",
+                  "pm.test(\"Slug généré\", () => pm.expect(a.slug).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"article\": {\r\n    \"title\": \"{{articleTitle}}\",\r\n    \"description\": \"Ever wonder how?\",\r\n    \"body\": \"You have to believe\",\r\n    \"tagList\": [\"reactjs\", \"angularjs\", \"dragons\"]\r\n  }\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const a = pm.response.json().article;",
+                  "pm.test(\"Bon slug\", () => pm.expect(a.slug).to.eql(pm.collectionVariables.get(\"slug\")));",
+                  "pm.test(\"Bon auteur\", () => pm.expect(a.author.username).to.eql(pm.collectionVariables.get(\"user\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Article",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"articleTitleUpdated\", \"Did you train your dragons? \" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set(\"slug\", pm.response.json().article.slug);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Titre modifié\", () => pm.expect(pm.response.json().article.title).to.eql(pm.collectionVariables.get(\"articleTitleUpdated\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"article\": {\r\n    \"title\": \"{{articleTitleUpdated}}\"\r\n  }\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Favorite Article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const a = pm.response.json().article;",
+                  "pm.test(\"favorited = true\", () => pm.expect(a.favorited).to.be.true);",
+                  "pm.test(\"favoritesCount >= 1\", () => pm.expect(a.favoritesCount).to.be.at.least(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/favorite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "favorite"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unfavorite Article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const a = pm.response.json().article;",
+                  "pm.test(\"favorited = false\", () => pm.expect(a.favorited).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/favorite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "favorite"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Comment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set(\"commentId\", pm.response.json().comment.id);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const sent = JSON.parse(pm.request.body.raw).comment;",
+                  "const cm = pm.response.json().comment;",
+                  "pm.test(\"Texte du commentaire correct\", () => pm.expect(cm.body).to.eql(sent.body));",
+                  "pm.test(\"Auteur = utilisateur connecté\", () => pm.expect(cm.author.username).to.eql(pm.collectionVariables.get(\"user\")));",
+                  "pm.test(\"id présent\", () => pm.expect(cm.id).to.exist);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comment\": {\n    \"body\": \"Super article !\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Comments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const list = pm.response.json().comments;",
+                  "pm.test(\"comments est un tableau\", () => pm.expect(list).to.be.an(\"array\"));",
+                  "pm.test(\"Contient le commentaire ajouté\", () => {",
+                  "  const ids = list.map(x => String(x.id));",
+                  "  pm.expect(ids).to.include(String(pm.collectionVariables.get(\"commentId\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Tags",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"tags est un tableau de textes\", () => {",
+                  "  const t = pm.response.json().tags;",
+                  "  pm.expect(t).to.be.an(\"array\");",
+                  "  t.forEach(x => pm.expect(x).to.be.a(\"string\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tags",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tags"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2.1 Négatifs - Utilisateurs",
+      "item": [
+        {
+          "name": "Register - champs vides",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'email'\", () => pm.expect(pm.response.json().errors).to.have.property(\"email\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"username\": \"\",\n    \"email\": \"\",\n    \"password\": \"\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register - body vide",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreurs de validation détaillées\", () => pm.expect(Object.keys(pm.response.json().errors)).to.not.be.empty);",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register - email déjà utilisé",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409 ou 422\", () => pm.expect(pm.response.code).to.be.oneOf([409, 422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"username\": \"{{user}}\",\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login - mauvais mot de passe",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'credentials'\", () => pm.expect(pm.response.json().errors).to.have.property(\"credentials\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"email\": \"{{email}}\",\n    \"password\": \"mauvais-mot-de-passe\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login - email inconnu",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'credentials'\", () => pm.expect(pm.response.json().errors).to.have.property(\"credentials\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"email\": \"inconnu-987@test.com\",\n    \"password\": \"abc\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login - mot de passe manquant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'password'\", () => pm.expect(pm.response.json().errors).to.have.property(\"password\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"email\": \"{{email}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login - reconnexion",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set(\"tokenc\", pm.response.json().user.token);",
+                  "}",
+                  "",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "const u = pm.response.json().user;",
+                  "pm.test(\"Bon email\", () => pm.expect(u.email).to.eql(pm.collectionVariables.get(\"email\")));",
+                  "pm.test(\"Token présent\", () => pm.expect(u.token).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"user\": {\r\n    \"email\": \"{{email}}\",\r\n    \"password\": \"{{password}}\"\r\n  }\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2.2 Négatifs - Authentification",
+      "item": [
+        {
+          "name": "Get Current User - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current User - token invalide",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token token_invalide_123"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current User - schéma Bearer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La spec RealWorld définit le schéma \"Token\". Une implémentation peut refuser Bearer (401)",
+                  "// ou l'accepter (200) : dans ce cas, elle doit renvoyer le bon utilisateur.",
+                  "pm.test(\"Status 200 ou 401\", () => pm.expect(pm.response.code).to.be.oneOf([200, 401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "if (pm.response.code === 401) {",
+                  "  pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "} else {",
+                  "  pm.test(\"Bon utilisateur si Bearer accepté\", () => pm.expect(pm.response.json().user.email).to.eql(pm.collectionVariables.get(\"email\")));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update User - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": {\n    \"bio\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/user",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Feed - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/articles/feed",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "feed"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Follow - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/{{usernameASuivre}}/follow",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "{{usernameASuivre}}",
+                "follow"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2.3 Négatifs - Profils",
+      "item": [
+        {
+          "name": "Get Profile - inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'profile'\", () => pm.expect(pm.response.json().errors).to.have.property(\"profile\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/utilisateur-inexistant-987",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "utilisateur-inexistant-987"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Follow - utilisateur inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/utilisateur-inexistant-987/follow",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "utilisateur-inexistant-987",
+                "follow"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2.4 Négatifs - Articles",
+      "item": [
+        {
+          "name": "Create Article - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": {\n    \"title\": \"x\",\n    \"description\": \"x\",\n    \"body\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Article - titre manquant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'title'\", () => pm.expect(pm.response.json().errors).to.have.property(\"title\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": {\n    \"description\": \"x\",\n    \"body\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Article - inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'article'\", () => pm.expect(pm.response.json().errors).to.have.property(\"article\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/slug-inexistant-987",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "slug-inexistant-987"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Article - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": {\n    \"title\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Article - article d'un autre auteur",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": {\n    \"title\": \"Piratage\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slugAutreAuteur}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slugAutreAuteur}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Article - article d'un autre auteur",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slugAutreAuteur}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slugAutreAuteur}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Article - inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/slug-inexistant-987",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "slug-inexistant-987"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Favorite - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/favorite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "favorite"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Favorite - article inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/slug-inexistant-987/favorite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "slug-inexistant-987",
+                "favorite"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2.5 Négatifs - Commentaires",
+      "item": [
+        {
+          "name": "Add Comment - sans token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'token'\", () => pm.expect(pm.response.json().errors).to.have.property(\"token\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comment\": {\n    \"body\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Comment - texte vide",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'body'\", () => pm.expect(pm.response.json().errors).to.have.property(\"body\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comment\": {\n    \"body\": \"\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Comments - article inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Erreur sur le champ 'article'\", () => pm.expect(pm.response.json().errors).to.have.property(\"article\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/slug-inexistant-987/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "slug-inexistant-987",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Comment - inexistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test(\"Réponse en JSON\", () => pm.response.to.be.json);",
+                  "pm.test(\"Objet errors présent\", () => pm.expect(pm.response.json()).to.have.property(\"errors\"));",
+                  "pm.test(\"Aucun token divulgué\", () => pm.expect(pm.response.text()).to.not.match(/\"token\"\\s*:\\s*\"[^\"]+\"/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments",
+                "999999"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Nettoyage",
+      "item": [
+        {
+          "name": "Delete Comment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}/comments/{{commentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}",
+                "comments",
+                "{{commentId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));",
+                  "pm.test(\"Temps de réponse < 3000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(3000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenc}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slug}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Article - autre auteur",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"seedArticleAutreAuteur\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{tokenFollowee}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/articles/{{slugAutreAuteur}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "articles",
+                "{{slugAutreAuteur}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "user",
+      "value": ""
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "tokenc",
+      "value": ""
+    },
+    {
+      "key": "usernameASuivre",
+      "value": ""
+    },
+    {
+      "key": "slug",
+      "value": ""
+    },
+    {
+      "key": "commentId",
+      "value": ""
+    },
+    {
+      "key": "emailASuivre",
+      "value": ""
+    },
+    {
+      "key": "tokenFollowee",
+      "value": ""
+    },
+    {
+      "key": "slugAutreAuteur",
+      "value": ""
+    },
+    {
+      "key": "articleTitle",
+      "value": ""
+    },
+    {
+      "key": "articleTitleUpdated",
+      "value": ""
+    }
+  ]
+}

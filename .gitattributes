@@ -1,0 +1,9 @@
+# Fins de ligne LF dans le dépôt : indispensable pour les fichiers exécutés
+# sous Linux (Dockerfile, nginx.conf, scripts shell) par Docker et GitHub Actions.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

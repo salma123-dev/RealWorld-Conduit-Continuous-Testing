@@ -1,0 +1,28 @@
+# Dépendances
+node_modules/
+
+# Rapports et résultats générés par les tests (publiés comme artefacts en CI)
+reports/
+test-results/
+playwright-report/
+
+# Builds
+dist/
+.output/
+.angular/
+
+# Base SQLite locale
+*.db
+
+# Secrets
+.env
+.env.*
+
+# Sauvegarde brute de l'export Postman (la collection de référence est api-tests/realworld.postman_collection.json)
+api-tests/postman-export.json
+
+# Système / éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

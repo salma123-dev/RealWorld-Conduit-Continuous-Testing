@@ -45,7 +45,12 @@ ARG APP_VERSION=dev
 ARG SOURCE_URL=""
 LABEL org.opencontainers.image.source=$SOURCE_URL
 
+# Démonstration du retour arrière : "true" produit une version volontairement cassée
+# (GET /api/health renvoie 500). À ne passer à "true" QUE dans une branche de démo.
+ARG SIMULATE_BROKEN_HEALTH=false
+
 ENV APP_VERSION=$APP_VERSION \
+    SIMULATE_BROKEN_HEALTH=$SIMULATE_BROKEN_HEALTH \
     HOST=0.0.0.0 \
     PORT=3000 \
     DATABASE_URL=file:./dev.db \

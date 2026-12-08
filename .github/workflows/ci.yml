@@ -387,12 +387,18 @@ jobs:
   #   2. on déploie par-dessus la nouvelle version (:<sha>) ;
   #   3. smoke test. Échec -> kubectl rollout undo, l'ancienne version doit
   #      répondre de nouveau, et le job échoue avec un message clair ;
-  #   4. succès -> promotion : la nouvelle version devient :latest.
+  #   4. succès -> promotion : la nouvelle version devient :latest (main uniquement).
+  #
+  # Tourne sur chaque push vers main, et aussi en lancement manuel
+  # (workflow_dispatch) sur n'importe quelle branche : c'est ainsi qu'on
+  # démontre le retour arrière depuis une branche de démo, sans toucher main.
   # ------------------------------------------------------------------
   preprod:
     name: "6. Préproduction + retour arrière"
     needs: publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -458,7 +464,9 @@ jobs:
           bash scripts/deploy_with_rollback.sh "$NAMESPACE" "$VERSION"
           "$REGISTRY/realworld-api:$VERSION" "$REGISTRY/realworld-web:$VERSION"
 
+      # Jamais depuis une branche de démo : seul main définit la "production"
       - name: "Promotion : la nouvelle version devient :latest"
+        if: github.ref == 'refs/heads/main'
         run: |
           for APP in api web; do
             docker tag "$REGISTRY/realworld-$APP:$VERSION" "$REGISTRY/realworld-$APP:latest"

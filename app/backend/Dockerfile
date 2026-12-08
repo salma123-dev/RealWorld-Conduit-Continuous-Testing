@@ -39,7 +39,14 @@ COPY --from=build /app/dev.db ./dev.db
 RUN chown -R bun:bun /app
 USER bun
 
-ENV HOST=0.0.0.0 \
+# Version de l'image (SHA du commit en CI), renvoyée par GET /api/health
+ARG APP_VERSION=dev
+# Relie l'image publiée sur GHCR à son dépôt GitHub (renseigné par le CI)
+ARG SOURCE_URL=""
+LABEL org.opencontainers.image.source=$SOURCE_URL
+
+ENV APP_VERSION=$APP_VERSION \
+    HOST=0.0.0.0 \
     PORT=3000 \
     DATABASE_URL=file:./dev.db \
     NODE_ENV=production

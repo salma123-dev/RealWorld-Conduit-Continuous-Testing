@@ -1,10 +1,10 @@
 # =====================================================================
 #  Continuous Testing & DevSecOps - RealWorld Conduit
 #
-#  4 jobs, 5 Quality Gates. Un job en échec bloque tous les suivants :
+#  5 Quality Gates. Un job en échec bloque tous les suivants :
 #
 #   1. api-tests ──┬── 2. e2e-tests ──────┐
-#                  └── 3. security-scan ──┴── 4. performance
+#                  └── 3. security-scan ──┴── 4. performance ── 5. publish (GHCR)
 #
 #   Gate 1 : Newman      -> 0 assertion en échec          (api-tests)
 #   Gate 2 : Playwright  -> les 4 parcours critiques OK   (e2e-tests)
@@ -13,7 +13,8 @@
 #   Gate 5 : k6          -> taux d'erreur < 1 %            (performance)
 #
 #  Les images Docker sont construites UNE fois (job 1) puis partagées :
-#  on teste, scanne et mesure exactement le même artefact.
+#  on teste, scanne, mesure ET publie exactement le même artefact.
+#  Seules les images qui ont passé les 5 gates arrivent sur GHCR.
 # =====================================================================
 name: CI - Quality Gates
 
@@ -49,8 +50,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # APP_VERSION = SHA du commit, renvoyé par GET /api/health
+      # SOURCE_URL  = lien entre l'image publiée sur GHCR et ce dépôt
       - name: Build des images Docker
-        run: docker compose build
+        run: >-
+          docker compose build
+          --build-arg APP_VERSION=${{ github.event.pull_request.head.sha || github.sha }}
+          --build-arg SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Identifiants des images construites
+        run: docker image ls --format '{{.Repository}}:{{.Tag}}  {{.ID}}' | grep realworld-
 
       - name: Sauvegarde des images pour les jobs suivants
         run: docker save realworld-api:local realworld-web:local | gzip > images.tar.gz
@@ -147,8 +156,11 @@ jobs:
         with:
           name: docker-images
 
+      # Mêmes identifiants que dans le job 1 et le job 5 : on scanne bien les images publiées
       - name: Chargement des images
-        run: gunzip -c images.tar.gz | docker load
+        run: |
+          gunzip -c images.tar.gz | docker load
+          docker image ls --format '{{.Repository}}:{{.Tag}}  {{.ID}}' | grep realworld-
 
       - run: mkdir -p reports
 
@@ -203,3 +215,58 @@ jobs:
         with:
           name: rapport-k6
           path: reports/k6-summary.*
+
+  # ------------------------------------------------------------------
+  # JOB 5 : publication des images validées sur GitHub Container Registry
+  #   ghcr.io/<propriétaire>/realworld-api:<sha>   (+ :latest sur main)
+  #   ghcr.io/<propriétaire>/realworld-web:<sha>   (+ :latest sur main)
+  # Ne tourne que si les 5 gates sont passées (needs) et pas sur une PR
+  # venant d'un fork (son GITHUB_TOKEN n'a pas le droit d'écrire).
+  # ------------------------------------------------------------------
+  publish:
+    name: "5. Publication (GHCR)"
+    needs: performance
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write # pousser sur ghcr.io avec le GITHUB_TOKEN, sans secret supplémentaire
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Chargement des images
+        run: gunzip -c images.tar.gz | docker load
+
+      - name: Connexion à ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Étiquetage et envoi des images
+        env:
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          # Sur une PR, github.sha est un commit de fusion temporaire : on prend le vrai commit de la branche
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Les noms d'images Docker doivent être en minuscules
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "### Images publiées" >> "$GITHUB_STEP_SUMMARY"
+
+          for APP in api web; do
+            IMAGE="ghcr.io/$OWNER/realworld-$APP"
+
+            docker tag "realworld-$APP:local" "$IMAGE:$SHA"
+            docker push "$IMAGE:$SHA"
+            echo "- \`$IMAGE:$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+            if [ "$IS_MAIN" = "true" ]; then
+              docker tag "realworld-$APP:local" "$IMAGE:latest"
+              docker push "$IMAGE:latest"
+              echo "- \`$IMAGE:latest\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

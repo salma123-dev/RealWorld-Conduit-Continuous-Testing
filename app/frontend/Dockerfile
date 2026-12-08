@@ -16,6 +16,9 @@ RUN sed -i "s#https://api.realworld.show/api#${API_URL}#" src/app/core/intercept
 
 # ---------- Étape 2 : image finale légère servie par nginx ----------
 FROM nginx:alpine
+# Relie l'image publiée sur GHCR à son dépôt GitHub (renseigné par le CI)
+ARG SOURCE_URL=""
+LABEL org.opencontainers.image.source=$SOURCE_URL
 # Applique les correctifs de sécurité Alpine disponibles (ex. libxml2) signalés par Trivy
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf

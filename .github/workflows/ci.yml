@@ -4,8 +4,12 @@
 #  5 Quality Gates. Un job en échec bloque tous les suivants :
 #
 #   1. api-tests ──┬── 2. e2e-tests ──────┐
-#                  ├── 3. security-scan ──┴── 4. performance ── 5. publish (GHCR)
+#                  ├── 3. security-scan ──┴── 4. performance ── 5. publish ── 6. preprod
 #                  └── preview (PR uniquement) : déploiement Kubernetes éphémère + tests
+#
+#   5. publish : images validées poussées sur GHCR (:<sha>)
+#   6. preprod : (main uniquement) déploiement avec retour arrière automatique,
+#                puis promotion de la version en :latest
 #
 #   Gate 1 : Newman      -> 0 assertion en échec          (api-tests)
 #   Gate 2 : Playwright  -> les 4 parcours critiques OK   (e2e-tests)
@@ -328,10 +332,12 @@ jobs:
 
   # ------------------------------------------------------------------
   # JOB 5 : publication des images validées sur GitHub Container Registry
-  #   ghcr.io/<propriétaire>/realworld-api:<sha>   (+ :latest sur main)
-  #   ghcr.io/<propriétaire>/realworld-web:<sha>   (+ :latest sur main)
+  #   ghcr.io/<propriétaire>/realworld-api:<sha>
+  #   ghcr.io/<propriétaire>/realworld-web:<sha>
   # Ne tourne que si les 5 gates sont passées (needs) et pas sur une PR
   # venant d'un fork (son GITHUB_TOKEN n'a pas le droit d'écrire).
+  # Le tag :latest n'est PAS posé ici : il l'est par le job 6, seulement
+  # après une préproduction réussie (:latest = version en "production").
   # ------------------------------------------------------------------
   publish:
     name: "5. Publication (GHCR)"
@@ -359,7 +365,6 @@ jobs:
 
       - name: Étiquetage et envoi des images
         env:
-          IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
           # Sur une PR, github.sha est un commit de fusion temporaire : on prend le vrai commit de la branche
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -369,14 +374,100 @@ jobs:
 
           for APP in api web; do
             IMAGE="ghcr.io/$OWNER/realworld-$APP"
-
             docker tag "realworld-$APP:local" "$IMAGE:$SHA"
             docker push "$IMAGE:$SHA"
             echo "- \`$IMAGE:$SHA\`" >> "$GITHUB_STEP_SUMMARY"
-
-            if [ "$IS_MAIN" = "true" ]; then
-              docker tag "realworld-$APP:local" "$IMAGE:latest"
-              docker push "$IMAGE:latest"
-              echo "- \`$IMAGE:latest\`" >> "$GITHUB_STEP_SUMMARY"
-            fi
           done
+
+  # ------------------------------------------------------------------
+  # JOB 6 : préproduction avec retour arrière automatique (push sur main)
+  #
+  # Dans un cluster kind éphémère (créé dans le runner) :
+  #   1. on déploie la version actuellement en "production" (:latest sur GHCR) ;
+  #   2. on déploie par-dessus la nouvelle version (:<sha>) ;
+  #   3. smoke test. Échec -> kubectl rollout undo, l'ancienne version doit
+  #      répondre de nouveau, et le job échoue avec un message clair ;
+  #   4. succès -> promotion : la nouvelle version devient :latest.
+  # ------------------------------------------------------------------
+  preprod:
+    name: "6. Préproduction + retour arrière"
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # lire la version en production et poser :latest
+    env:
+      NAMESPACE: preprod
+      VERSION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Connexion à ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Création du cluster kind
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: preprod
+
+      # Nouvelle version = l'artefact du job 1, identique à l'image publiée en :<sha>
+      - name: Chargement de la nouvelle version dans kind
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "REGISTRY=ghcr.io/$OWNER" >> "$GITHUB_ENV"
+          gunzip -c images.tar.gz | docker load
+          for APP in api web; do
+            docker tag "realworld-$APP:local" "ghcr.io/$OWNER/realworld-$APP:$VERSION"
+            kind load docker-image "ghcr.io/$OWNER/realworld-$APP:$VERSION" --name preprod
+          done
+
+      - name: "Simulation de la production : déploiement de la version :latest"
+        run: |
+          if ! docker pull "$REGISTRY/realworld-api:latest" || ! docker pull "$REGISTRY/realworld-web:latest"; then
+            echo "::notice::Aucune image :latest sur GHCR (premier déploiement) : pas de production à simuler"
+            exit 0
+          fi
+
+          # Version de la production, lue dans l'image (variable APP_VERSION)
+          PROD_VERSION=$(docker image inspect "$REGISTRY/realworld-api:latest" \
+            --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^APP_VERSION=//p')
+          echo "Version en production : $PROD_VERSION"
+
+          # Tag immuable (:<sha>) plutôt que :latest dans le cluster
+          for APP in api web; do
+            docker tag "$REGISTRY/realworld-$APP:latest" "$REGISTRY/realworld-$APP:$PROD_VERSION"
+            kind load docker-image "$REGISTRY/realworld-$APP:$PROD_VERSION" --name preprod
+          done
+
+          bash scripts/k8s_deploy.sh "$NAMESPACE" \
+            "$REGISTRY/realworld-api:$PROD_VERSION" "$REGISTRY/realworld-web:$PROD_VERSION" \
+            "production actuelle - version $PROD_VERSION"
+
+      - name: Déploiement de la nouvelle version (retour arrière automatique si échec)
+        run: >-
+          bash scripts/deploy_with_rollback.sh "$NAMESPACE" "$VERSION"
+          "$REGISTRY/realworld-api:$VERSION" "$REGISTRY/realworld-web:$VERSION"
+
+      - name: "Promotion : la nouvelle version devient :latest"
+        run: |
+          for APP in api web; do
+            docker tag "$REGISTRY/realworld-$APP:$VERSION" "$REGISTRY/realworld-$APP:latest"
+            docker push "$REGISTRY/realworld-$APP:latest"
+          done
+          echo "- Promotion : \`$VERSION\` est maintenant \`:latest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: État du cluster (en cas d'échec)
+        if: failure()
+        run: |
+          kubectl -n "$NAMESPACE" get all
+          kubectl -n "$NAMESPACE" rollout history deployment/api

@@ -4,7 +4,8 @@
 #  5 Quality Gates. Un job en échec bloque tous les suivants :
 #
 #   1. api-tests ──┬── 2. e2e-tests ──────┐
-#                  └── 3. security-scan ──┴── 4. performance ── 5. publish (GHCR)
+#                  ├── 3. security-scan ──┴── 4. performance ── 5. publish (GHCR)
+#                  └── preview (PR uniquement) : déploiement Kubernetes éphémère + tests
 #
 #   Gate 1 : Newman      -> 0 assertion en échec          (api-tests)
 #   Gate 2 : Playwright  -> les 4 parcours critiques OK   (e2e-tests)
@@ -215,6 +216,115 @@ jobs:
         with:
           name: rapport-k6
           path: reports/k6-summary.*
+
+  # ------------------------------------------------------------------
+  # PRÉVISUALISATION (pull requests uniquement)
+  # Chaque PR est déployée dans un vrai cluster Kubernetes (kind, créé
+  # dans le runner puis détruit avec lui), dans le namespace
+  # preview-pr-<numéro>. Les tests tournent contre CE déploiement :
+  # on valide l'application déployée, pas seulement le code.
+  # ------------------------------------------------------------------
+  preview:
+    name: "Prévisualisation (PR #${{ github.event.pull_request.number }})"
+    needs: api-tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NAMESPACE: preview-pr-${{ github.event.pull_request.number }}
+      VERSION: ${{ github.event.pull_request.head.sha }}
+      PREVIEW_URL: http://localhost:18080
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+
+      - name: Création du cluster kind
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: preview
+
+      # Les images du commit (artefact du job 1) sont copiées dans le cluster :
+      # pas besoin de registre, ça marche aussi pour les PR venant de forks
+      - name: Chargement des images du commit dans kind
+        run: |
+          gunzip -c images.tar.gz | docker load
+          kind load docker-image realworld-api:local realworld-web:local --name preview
+
+      - name: Déploiement dans ${{ env.NAMESPACE }}
+        run: >-
+          bash scripts/k8s_deploy.sh "$NAMESPACE"
+          realworld-api:local realworld-web:local
+          "PR #${{ github.event.pull_request.number }} - commit $VERSION"
+
+      # Le port-forward tourne en arrière-plan jusqu'à la fin du job
+      - name: Exposition de l'application (port-forward)
+        run: |
+          nohup kubectl -n "$NAMESPACE" port-forward svc/web 18080:80 > port-forward.log 2>&1 &
+          timeout 30 bash -c "until curl -sf $PREVIEW_URL/api/health > /dev/null; do sleep 1; done"
+          echo "Application disponible sur $PREVIEW_URL"
+
+      - name: Smoke test (bonne version déployée ?)
+        id: smoke
+        run: python3 scripts/smoke_test.py "$PREVIEW_URL" --expect-version "$VERSION"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Installation de Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Newman contre la prévisualisation
+        run: >-
+          npx newman run api-tests/realworld.postman_collection.json
+          -e api-tests/local.postman_environment.json
+          --env-var "baseUrl=$PREVIEW_URL/api"
+          -r cli,htmlextra,junit
+          --reporter-htmlextra-export reports/preview-newman.html
+          --reporter-junit-export reports/preview-newman-junit.xml
+
+      # Lancé même si Newman échoue (on veut les deux rapports), mais pas si l'appli ne répond pas
+      - name: Playwright contre la prévisualisation
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        env:
+          BASE_URL: ${{ env.PREVIEW_URL }}
+        run: npm run test:e2e
+
+      - name: État du cluster (en cas d'échec)
+        if: failure()
+        run: |
+          kubectl -n "$NAMESPACE" get all
+          kubectl -n "$NAMESPACE" logs deployment/api --tail=50
+          cat port-forward.log
+
+      - name: Résumé dans la page du run
+        if: always()
+        run: |
+          {
+            echo "### Prévisualisation PR #${{ github.event.pull_request.number }}"
+            echo "- Namespace : \`$NAMESPACE\`"
+            echo "- Commit déployé : \`$VERSION\`"
+            echo '```'
+            kubectl -n "$NAMESPACE" get deployments,pods 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-preview-pr-${{ github.event.pull_request.number }}
+          path: |
+            reports/preview-newman*
+            reports/playwright
+            reports/playwright-junit.xml
+            test-results
+            port-forward.log
 
   # ------------------------------------------------------------------
   # JOB 5 : publication des images validées sur GitHub Container Registry

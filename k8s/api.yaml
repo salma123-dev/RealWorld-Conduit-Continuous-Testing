@@ -1,0 +1,97 @@
+# =====================================================================
+#  API RealWorld (Nitro + Prisma) et sa base SQLite
+#
+#  Pas de Deployment séparé pour la base : l'application utilise SQLite,
+#  un simple fichier (dev.db) créé dans l'image au moment du build.
+#  Conséquences assumées (environnements éphémères de test) :
+#   - 1 seule réplique (un fichier SQLite ne se partage pas entre pods) ;
+#   - chaque nouveau pod repart d'une base vide.
+#  En production, on passerait à PostgreSQL (StatefulSet ou base managée).
+#
+#  Image : "realworld-api:local" par défaut (chargée dans kind).
+#  Pour déployer une version précise :
+#    kubectl set image deployment/api api=ghcr.io/<owner>/realworld-api:<sha>
+# =====================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+    app.kubernetes.io/part-of: realworld
+spec:
+  replicas: 1
+  # Si le nouveau pod n'est pas prêt en 2 min, le déploiement est déclaré en échec
+  progressDeadlineSeconds: 120
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        # on démarre le nouveau pod à côté de l'ancien...
+      maxUnavailable: 0  # ...et l'ancien ne s'arrête qu'une fois le nouveau prêt
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+        app.kubernetes.io/part-of: realworld
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # utilisateur "bun" de l'image
+      containers:
+        - name: api
+          image: realworld-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            # Secret créé à part (jamais dans le dépôt) :
+            #   kubectl create secret generic realworld-secrets --from-literal=jwt-secret=...
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: realworld-secrets
+                  key: jwt-secret
+          # Prêt à recevoir du trafic ? Tant que non, le Service ne lui envoie rien
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          # Toujours vivant ? Sinon Kubernetes redémarre le conteneur
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+# Le Service s'appelle "api" : c'est le nom que nginx (frontend) utilise
+# pour relayer /api/ -> http://api:3000, comme dans docker-compose.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+    app.kubernetes.io/part-of: realworld
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

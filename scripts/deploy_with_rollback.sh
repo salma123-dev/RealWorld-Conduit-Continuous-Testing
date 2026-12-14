@@ -130,7 +130,7 @@ fi
 
 if [ -z "$FAILURE" ]; then
   log "=== SUCCÈS : la version $VERSION est en service"
-  summary "- Résultat : ✅ version \`$VERSION\` déployée et vérifiée"
+  summary "- Résultat : OK, version \`$VERSION\` déployée et vérifiée"
   kubectl -n "$NAMESPACE" rollout history deployment/api
   exit 0
 fi
@@ -139,7 +139,7 @@ fi
 # 4. Échec -> retour arrière
 # ---------------------------------------------------------------------
 log "=== ÉCHEC : $FAILURE"
-summary "- Résultat : ❌ $FAILURE"
+summary "- Résultat : ÉCHEC, $FAILURE"
 
 if [ "$PREVIOUS_EXISTS" = false ]; then
   log "=== Aucune version précédente : retour arrière impossible"
@@ -157,10 +157,10 @@ log "=== Vérification de la version restaurée"
 # Si la version précédente est connue, on vérifie que c'est bien elle qui répond
 if smoke_test "$PREVIOUS_VERSION"; then
   log "=== RETOUR ARRIÈRE RÉUSSI : la version $PREVIOUS_LABEL répond de nouveau"
-  summary "- Retour arrière : ✅ version \`$PREVIOUS_LABEL\` restaurée et vérifiée"
+  summary "- Retour arrière : OK, version \`$PREVIOUS_LABEL\` restaurée et vérifiée"
 else
   log "=== RETOUR ARRIÈRE ÉCHOUÉ : la version $PREVIOUS_LABEL ne répond pas, intervention manuelle requise"
-  summary "- Retour arrière : ❌ la version précédente ne répond pas"
+  summary "- Retour arrière : ÉCHEC, la version précédente ne répond pas"
 fi
 kubectl -n "$NAMESPACE" rollout history deployment/api
 
